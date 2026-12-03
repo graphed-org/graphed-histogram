@@ -40,7 +40,7 @@ from graphed.systematics import (
     reindex_to,
     unify_contexts,
 )
-from graphed.write import PartWrite
+from graphed.write import PartitionedSource, PartWrite, sources_read
 
 from ._chunked import Kind, dense
 from ._combine import (
@@ -982,12 +982,47 @@ def _named(path: _Path) -> str:
     return "/".join(map(str, path))
 
 
-def _session_of(output: _Output | PartWrite) -> Any:
-    if isinstance(output, PartWrite):
-        return output.array.session
+def _arrays_of(output: _Output | PartWrite) -> list[Any]:
+    if isinstance(output, PartWrite):  # as aggregate_plan evaluates a write
+        meta = (output.metadata or {}).values()
+        return [output.array, *(v for v in meta if isinstance(v, Array))]
     if isinstance(output, Histogram):
-        return output.fill_nodes()[0].session if output.staged_fills() else None
-    return next(iter(_universes(output).values())).session
+        return output.fill_nodes() if output.staged_fills() else []
+    return list(_universes(output).values())
+
+
+def _plan_groups(flat: Mapping[str, _Output | PartWrite]) -> list[dict[str, _Output | PartWrite]]:
+    """Split ``flat`` into one group per Session, and a Session's by dataset when it holds several.
+
+    A Session's outputs split by source only when each reads exactly one partitioned source (as
+    ``uproot.graphed`` reads into the current Session); otherwise they stay one group, whose plan
+    refuses what it cannot run.
+    """
+    arrays = {name: _arrays_of(h) for name, h in flat.items()}
+    by_session: dict[Any, dict[str, _Output | PartWrite]] = {}
+    for name, h in flat.items():
+        by_session.setdefault(arrays[name][0].session if arrays[name] else None, {})[name] = h
+    groups: list[dict[str, _Output | PartWrite]] = []
+    for session, group in by_session.items():
+        if session is None or any(a.session is not session for n in group for a in arrays[n]):
+            groups.append(group)
+            continue
+        read = {
+            name: frozenset(
+                nid
+                for nid, data in sources_read(arrays[name]).items()
+                if isinstance(data, PartitionedSource)
+            )
+            for name in group
+        }
+        if all(len(r) == 1 for r in read.values()):
+            by_source: dict[frozenset[int], dict[str, _Output | PartWrite]] = {}
+            for name, h in group.items():
+                by_source.setdefault(read[name], {})[name] = h
+            groups += by_source.values()
+        else:
+            groups.append(group)
+    return groups
 
 
 @dataclass(frozen=True)
@@ -1068,9 +1103,9 @@ def plan(
 
     ``run(plan).value`` comes back in the nesting that went in, each output a histogram or a
     value, or a ``{label: ...}`` of them for a varied one, and each write under its name. Over
-    several Sessions, a coffea fileset's for one, each Session is one plan, collated
+    several datasets, a coffea fileset's for one, each dataset is one plan, collated
     (:func:`graphed.collate`) into one with the sum of their tasks, so ``partitions`` needs one
-    Session, and a dataset with no tasks is absent. ``steps_per_file`` overrides the source's own
+    dataset, and a dataset with no tasks is absent. ``steps_per_file`` overrides the source's own
     setting (``None`` keeps it); ``events_per_task`` instead cuts each file into tasks of that many
     entries. Column projection covers the union of all outputs' columns.
 
@@ -1110,9 +1145,7 @@ def plan(
     flat = {_named(path): h for path, h in leaves}
     if len(flat) != len(leaves):
         raise ValueError("gh.plan: two outputs have the same '/'-joined name")
-    by_session: dict[Any, dict[str, _Output | PartWrite]] = {}
-    for name, h in flat.items():
-        by_session.setdefault(_session_of(h), {})[name] = h
+    groups = _plan_groups(flat)
     kwargs: dict[str, Any] = {
         "steps_per_file": steps_per_file,
         "events_per_task": events_per_task,
@@ -1126,18 +1159,18 @@ def plan(
         if isinstance(h, Histogram) and h.recording().histserv is not None
     ]
     if served:
-        if len(by_session) > 1 or any(len(path) != 1 for path in paths):
+        if len(groups) > 1 or any(len(path) != 1 for path in paths):
             raise TypeError(
-                f"histserv-backed output {served[0]!r} needs a flat mapping over one Session, "
-                "whose receipts graphed_histogram.unpack reads"
+                f"histserv-backed output {served[0]!r} needs a flat mapping over one dataset in "
+                "one Session, whose receipts graphed_histogram.unpack reads"
             )
         return _one_plan(flat, **kwargs)
-    if len(by_session) < 2:
+    if len(groups) < 2:
         return _one_plan(flat, finalize=_Nested(paths), **kwargs)
     if partitions is not None:
         raise TypeError("gh.plan(partitions=) names one source's tasks, and these are several")
-    groups = {next(iter(group)): group for group in by_session.values()}
-    collated = collate({name: _one_plan(group, **kwargs) for name, group in groups.items()})
+    named = {next(iter(group)): group for group in groups}
+    collated = collate({name: _one_plan(group, **kwargs) for name, group in named.items()})
     return replace(collated, finalize=_Nested(paths, collated=True))
 
 

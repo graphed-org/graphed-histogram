@@ -13,6 +13,9 @@ Fixed
 * A plan whose fills the optimizer merges with another output reads each fill at its own position
   among the plan's outputs (graphed#228). graphed 0.0.12 refuses such a plan with an older
   graphed-histogram, naming the upgrade.
+* ``gh.plan`` over several datasets read into one Session, as ``uproot.graphed`` 5.7.8 reads them
+  into the current one, plans each dataset over its own source; it raised "aggregate_plan needs
+  exactly one partitioned source".
 
 0.0.8
 -----
