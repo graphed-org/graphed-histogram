@@ -13,7 +13,7 @@ concurrency:
 
 env:
   # graphed 0.0.12's release commit until its tag is on PyPI, then ==0.0.12.
-  GRAPHED: "graphed[awkward,numpy] @ git+https://github.com/graphed-org/graphed@5806c0b904f84fd5d831699d3c6e1ca61d50057e"
+  GRAPHED: "graphed[awkward,numpy] @ git+https://github.com/graphed-org/graphed@3351660420a853949203857829c05be44de55ffd"
   # exec-local stays a separate package (used by the M23 process-executor integration tests);
   # 0.0.8 is the first release with workers= (executors#111).
   EXECLOCAL: "graphed-executors>=0.0.8"
