@@ -1,11 +1,10 @@
 What changed
 ============
 
-0.0.9 (unreleased)
-------------------
+0.0.9
+-----
 
-Requires ``graphed`` 0.0.12 or later. At release, set that floor in ``pyproject.toml`` and pin CI's
-``GRAPHED`` back to the PyPI release.
+Requires ``graphed`` 0.0.12 or later.
 
 Fixed
 ~~~~~
