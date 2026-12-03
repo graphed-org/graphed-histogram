@@ -983,10 +983,11 @@ def _named(path: _Path) -> str:
 
 
 def _arrays_of(output: _Output | PartWrite) -> list[Any]:
-    if isinstance(output, PartWrite):
-        return [output.array]
+    if isinstance(output, PartWrite):  # as aggregate_plan evaluates a write
+        meta = (output.metadata or {}).values()
+        return [output.array, *(v for v in meta if isinstance(v, Array))]
     if isinstance(output, Histogram):
-        return list(output.fill_nodes()) if output.staged_fills() else []
+        return output.fill_nodes() if output.staged_fills() else []
     return list(_universes(output).values())
 
 
@@ -997,24 +998,22 @@ def _plan_groups(flat: Mapping[str, _Output | PartWrite]) -> list[dict[str, _Out
     ``uproot.graphed`` reads into the current Session); otherwise they stay one group, whose plan
     refuses what it cannot run.
     """
+    arrays = {name: _arrays_of(h) for name, h in flat.items()}
     by_session: dict[Any, dict[str, _Output | PartWrite]] = {}
     for name, h in flat.items():
-        arrays = _arrays_of(h)
-        by_session.setdefault(arrays[0].session if arrays else None, {})[name] = h
+        by_session.setdefault(arrays[name][0].session if arrays[name] else None, {})[name] = h
     groups: list[dict[str, _Output | PartWrite]] = []
     for session, group in by_session.items():
-        if session is None or any(
-            a.session is not session for h in group.values() for a in _arrays_of(h)
-        ):
+        if session is None or any(a.session is not session for n in group for a in arrays[n]):
             groups.append(group)
             continue
         read = {
             name: frozenset(
                 nid
-                for nid, data in sources_read(_arrays_of(h)).items()
+                for nid, data in sources_read(arrays[name]).items()
                 if isinstance(data, PartitionedSource)
             )
-            for name, h in group.items()
+            for name in group
         }
         if all(len(r) == 1 for r in read.values()):
             by_source: dict[frozenset[int], dict[str, _Output | PartWrite]] = {}
