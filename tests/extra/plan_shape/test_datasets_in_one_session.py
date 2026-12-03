@@ -47,3 +47,28 @@ def test_one_output_over_two_datasets_is_still_refused(tmp_path: Path) -> None:
     h.fill(events[1].met)
     with pytest.raises(TypeError, match="exactly one partitioned source"):
         gh.plan({"h": h})
+
+
+def test_one_output_over_two_sessions_names_collate(tmp_path: Path) -> None:
+    events = []
+    for name in ("a", "b"):
+        ak.to_parquet(ak.Array({"met": [1.0]}), tmp_path / f"{name}.parquet")
+        path = str(tmp_path / f"{name}.parquet")
+        events.append(from_parquet(name, path, session=Session(AwkwardBackend())))
+    h = gh.boost.Histogram(bh.axis.Regular(4, 0.0, 8.0), storage=bh.storage.Int64())
+    h.fill(events[0].met)
+    h.fill(events[1].met)
+    with pytest.raises(TypeError, match="collate one plan per Session"):
+        gh.plan({"h": h})
+
+
+def test_histserv_over_two_datasets_in_one_session_names_the_dataset(tmp_path: Path) -> None:
+    session = Session(AwkwardBackend())
+    events = []
+    for name in ("a", "b"):
+        ak.to_parquet(ak.Array({"met": [1.0]}), tmp_path / f"{name}.parquet")
+        events.append(from_parquet(name, str(tmp_path / f"{name}.parquet"), session=session))
+    served = _met(events[0])
+    served.hold_partials(histserv=object())
+    with pytest.raises(TypeError, match="over one dataset in one Session"):
+        gh.plan({"h": served, "g": _met(events[1])})

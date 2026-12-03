@@ -1003,7 +1003,9 @@ def _plan_groups(flat: Mapping[str, _Output | PartWrite]) -> list[dict[str, _Out
         by_session.setdefault(arrays[0].session if arrays else None, {})[name] = h
     groups: list[dict[str, _Output | PartWrite]] = []
     for session, group in by_session.items():
-        if session is None:
+        if session is None or any(
+            a.session is not session for h in group.values() for a in _arrays_of(h)
+        ):
             groups.append(group)
             continue
         read = {
@@ -1102,9 +1104,9 @@ def plan(
 
     ``run(plan).value`` comes back in the nesting that went in, each output a histogram or a
     value, or a ``{label: ...}`` of them for a varied one, and each write under its name. Over
-    several Sessions, a coffea fileset's for one, each Session is one plan, collated
+    several datasets, a coffea fileset's for one, each dataset is one plan, collated
     (:func:`graphed.collate`) into one with the sum of their tasks, so ``partitions`` needs one
-    Session, and a dataset with no tasks is absent. ``steps_per_file`` overrides the source's own
+    dataset, and a dataset with no tasks is absent. ``steps_per_file`` overrides the source's own
     setting (``None`` keeps it); ``events_per_task`` instead cuts each file into tasks of that many
     entries. Column projection covers the union of all outputs' columns.
 
@@ -1160,8 +1162,8 @@ def plan(
     if served:
         if len(groups) > 1 or any(len(path) != 1 for path in paths):
             raise TypeError(
-                f"histserv-backed output {served[0]!r} needs a flat mapping over one Session, "
-                "whose receipts graphed_histogram.unpack reads"
+                f"histserv-backed output {served[0]!r} needs a flat mapping over one dataset in "
+                "one Session, whose receipts graphed_histogram.unpack reads"
             )
         return _one_plan(flat, **kwargs)
     if len(groups) < 2:
